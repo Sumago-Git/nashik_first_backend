@@ -10,6 +10,10 @@ const { Op } = require("sequelize"); // Import Sequelize operators
 
 const sendEmail = require("../middleware/nodemailer"); // Adjust the path as per your project structure
 
+// SMS is switched off (old numbers surrendered; WhatsApp will replace it). Set to true to send SMS again.
+const SMS_ENABLED = false;
+const { sendWhatsApp, bookingConfirmationMessage, busAlertNumbers, TRAINING_LOCATION } = require("../helper/whatsapp");
+
 exports.uploadOrAddBookingForm = async (req, res) => {
   try {
     const {
@@ -76,6 +80,7 @@ exports.uploadOrAddBookingForm = async (req, res) => {
       console.log("Processing records from the file...");
 
       // Store data in the database with unique user_id and certificate_no
+      let excelWhen = ""; // slot date/time for the single WhatsApp after the upload
       const createdRecords = await Promise.all(
         data.map(async (item, index) => {
           try {
@@ -126,6 +131,7 @@ exports.uploadOrAddBookingForm = async (req, res) => {
               slotdate
             )} at ${formatTimeTo12Hour(sessionTime)}`;
             console.log(slotDateandTime);
+            excelWhen = slotDateandTime;
             const smsMessage = `Hi ${fname}, Your booking for ${category == "RTO - Learner Driving License Holder Training"
               ? "RTO Learner Driving License Holder"
               : category == "RTO – Suspended Driving License Holders Training"
@@ -147,8 +153,12 @@ exports.uploadOrAddBookingForm = async (req, res) => {
             console.log("smsUrl123", smsUrl);
 
             try {
-              await axios.get(smsUrl);
-              console.log(`SMS sent successfully to ${item.phone}`);
+              if (SMS_ENABLED) {
+                await axios.get(smsUrl);
+                console.log(`SMS sent successfully to ${item.phone}`);
+              } else {
+                console.log("SMS sending is disabled; skipped.");
+              }
             } catch (smsError) {
               console.error(`Error sending SMS to ${item.phone}:`, smsError);
             }
@@ -158,10 +168,10 @@ exports.uploadOrAddBookingForm = async (req, res) => {
             // const emailText = `Dear ${item.fname} ${sessionTime},\n\nYour booking has been successfully confirmed!\n\nDetails:\nLearning No: ${item.learningNo}\nVehicle Type: ${vehicletypeString}\nSlot Date: ${slotdate}\nSession: ${slotsession}\n\nThank you for choosing us.\n\nBest Regards,\nYour Company`;
             const emailText = `${category == "School Students Training – Group" ||
                 category == "College/Organization Training – Group"
-                ? `Dear ${coordinator_name}, \n Your ${category} booking for <b>'Road Safety & Traffic Awareness Training'</b> is confirmed on ${slotdate} ${slotsession}. \n Please ensure that all participants should reach at Traffic Education Park 10 minutes before. If any query, please contact 0253-2315966, 7796116555, info@nashikfirst.com, \n Google Map Location: https://maps.app.goo.gl/bHAX2MnPEgvfA87Z7 `
+                ? `Dear ${coordinator_name}, \n Your ${category} booking for <b>'Road Safety & Traffic Awareness Training'</b> is confirmed on ${slotdate} ${slotsession}. \n Please ensure that all participants should reach at RTO Office, Peth Road, Nashik 10 minutes before. If any query, please contact 9595538666, info@nashikfirst.com `
                 : `Dear ${fname},<br>
             <p>Your booking for ${category} is confirmed on ${slotDateandTime}</p>
-            <p>You will have to be present 30 minutes before at Traffic Education Park, Behind Tupsakhre Lawns, Nr. Mumbai Naka.</p>`
+            <p>You will have to be present 30 minutes before at RTO Office, Peth Road, Nashik.</p>`
               }`;
             const emailHtml = `
               <h1>Booking Confirmation</h1>
@@ -200,6 +210,9 @@ exports.uploadOrAddBookingForm = async (req, res) => {
       await sessionSlot.update({
         available_seats: sessionSlot.available_seats === 0,
       });
+      if (successfulRecords.length > 0) {
+        await sendWhatsApp(coordinator_mobile, bookingConfirmationMessage({ name: coordinator_name, category, when: excelWhen, group: true }));
+      }
       return res.json({
         message: `${successfulRecords.length} records created successfully from the file.`,
         data: successfulRecords,
@@ -301,11 +314,16 @@ exports.uploadOrAddBookingForm = async (req, res) => {
     )}&sender=${senderId}&route=4&country=91&DLT_TE_ID=${DLT_TE_ID}`;
     console.log("smsUrl456", smsUrl);
     try {
-      await axios.get(smsUrl);
-      console.log(`SMS sent successfully to ${phone}`);
+      if (SMS_ENABLED) {
+        await axios.get(smsUrl);
+        console.log(`SMS sent successfully to ${phone}`);
+      } else {
+        console.log("SMS sending is disabled; skipped.");
+      }
     } catch (smsError) {
       console.error(`Error sending SMS to ${phone}:`, smsError);
     }
+    await sendWhatsApp(phone, bookingConfirmationMessage({ name: fname, category, when: slotDateandTime, group: false }));
 
     console.log("Sending confirmation email to", email);
     // Send email for the newly created booking form
@@ -313,10 +331,10 @@ exports.uploadOrAddBookingForm = async (req, res) => {
     // const emailText = `Dear ${fname} ${lname},\n\nYour booking has been successfully confirmed!\n\nDetails:\nLearning No: ${learningNo}\nSlot Date: ${slotdate}\nSession: ${slotsession}\n\nThank you for choosing us.`;
     const emailText = `${category == "School Students Training – Group" ||
         category == "College/Organization Training – Group"
-        ? `Dear ${coordinator_name}, \n Your ${category} booking for <b>'Road Safety & Traffic Awareness Training'</b> is confirmed on ${slotdate} ${slotsession}. \n Please ensure that all participants should reach at Traffic Education Park 10 minutes before. If any query, please contact 0253-2315966, 7796116555, info@nashikfirst.com, \n Google Map Location: https://maps.app.goo.gl/bHAX2MnPEgvfA87Z7 `
+        ? `Dear ${coordinator_name}, \n Your ${category} booking for <b>'Road Safety & Traffic Awareness Training'</b> is confirmed on ${slotdate} ${slotsession}. \n Please ensure that all participants should reach at RTO Office, Peth Road, Nashik 10 minutes before. If any query, please contact 9595538666, info@nashikfirst.com `
         : `Dear ${fname},<br>
     <p>Your booking for ${category} is confirmed on ${slotDateandTime}</p>
-    <p>You will have to be present 30 minutes before at Traffic Education Park, Behind Tupsakhre Lawns, Nr. Mumbai Naka.</p>`
+    <p>You will have to be present 30 minutes before at RTO Office, Peth Road, Nashik.</p>`
       }`;
     const emailHtml = `
       <h1>Booking Confirmation</h1>
@@ -1063,11 +1081,17 @@ exports.registerSlotInfo = async (req, res) => {
     )}&sender=${senderId}&route=4&country=91&DLT_TE_ID=${DLT_TE_ID}`;
     console.log("smsUrl789", smsUrl);
     try {
-      await axios.get(smsUrl);
-      console.log(`SMS sent successfully to ${institution_phone}`);
+      if (SMS_ENABLED) {
+        await axios.get(smsUrl);
+        console.log(`SMS sent successfully to ${institution_phone}`);
+      } else {
+        console.log("SMS sending is disabled; skipped.");
+      }
     } catch (smsError) {
       console.error(`Error sending SMS to ${institution_phone}:`, smsError);
     }
+    const isGroupBooking = category === "School Students Training – Group" || category === "College/Organization Training – Group";
+    await sendWhatsApp(coordinator_mobile, bookingConfirmationMessage({ name: coordinator_name, category, when: slotDateandTime, group: isGroupBooking }));
 
     // if bus selected
 
@@ -1091,10 +1115,18 @@ exports.registerSlotInfo = async (req, res) => {
       )}&sender=${senderId}&route=4&country=91&DLT_TE_ID=${DLT_TE_ID_Bus}`;
 
       try {
-        await axios.get(smsUrlBus);
-        console.log(`Bus SMS sent successfully `);
+        if (SMS_ENABLED) {
+          await axios.get(smsUrlBus);
+          console.log(`Bus SMS sent successfully `);
+        } else {
+          console.log("SMS sending is disabled; skipped.");
+        }
       } catch (smsError) {
         console.error(`Error sending SMS Bus`, smsError);
+      }
+      const busMessage = `Dear Team, training of ${institution_name} (${category}) is scheduled on ${convertDateFormat(slotdate)} at ${convertTo12HourFormat(sessionTime)}, ${TRAINING_LOCATION}. Bus required. Contact: ${coordinator_name} ${coordinator_mobile}. - Nashik First`;
+      for (const staffNumber of busAlertNumbers()) {
+        await sendWhatsApp(staffNumber, busMessage);
       }
     }
     // // Prepare email content
@@ -1106,10 +1138,10 @@ exports.registerSlotInfo = async (req, res) => {
     // <p>You will have to be present 30 minutes before at Traffic Education Park, Behind Tupsakhre Lawns, Nr. Mumbai Naka.</p>`;
     const emailText = `${category == "School Students Training – Group" ||
         category == "College/Organization Training – Group"
-        ? `Dear ${coordinator_name}, \n Your ${category} booking for 'Road Safety & Traffic Awareness Training' is confirmed on ${slotdate} ${slotsession}. \n Please ensure that all participants should reach at Traffic Education Park 10 minutes before. If any query, please contact 0253-2315966, 7796116555, info@nashikfirst.com, \n Google Map Location: https://maps.app.goo.gl/bHAX2MnPEgvfA87Z7 `
+        ? `Dear ${coordinator_name}, \n Your ${category} booking for 'Road Safety & Traffic Awareness Training' is confirmed on ${slotdate} ${slotsession}. \n Please ensure that all participants should reach at RTO Office, Peth Road, Nashik 10 minutes before. If any query, please contact 9595538666, info@nashikfirst.com `
         : `Dear ${fname},<br>
     <p>Your booking for ${category} is confirmed on ${slotDateandTime}</p>
-    <p>You will have to be present 30 minutes before at Traffic Education Park, Behind Tupsakhre Lawns, Nr. Mumbai Naka.</p>`
+    <p>You will have to be present 30 minutes before at RTO Office, Peth Road, Nashik.</p>`
       }`;
     const emailHtml = `
       <h1>Booking Confirmation</h1>
